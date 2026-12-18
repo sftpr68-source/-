@@ -3,6 +3,7 @@ import json, os, shutil, sys
 from html import escape as e
 sys.path.insert(0, os.path.dirname(__file__))
 from data import *  # noqa
+from prices import PRICE_GROUPS, DEC_EVENTS, DEC_PERIOD, EVENT_CAT, won  # noqa
 
 OUT = sys.argv[1]
 DS = sys.argv[2]  # design system project folder (tokens.json, fonts/)
@@ -29,7 +30,21 @@ for f in t["type"]["fonts"]:
 # ---------- JSON-LD ----------
 ORG_ID, SITE_ID, CLINIC_ID, PAGE_ID = SITE + "/#organization", SITE + "/#website", PAGE + "#clinic", PAGE + "#webpage"
 same_as = sorted({l["href"] for c in CONTACTS for l in c["links"] if l["href"].startswith("http") and "booking.naver" not in l["href"] and "barogclinic.com" not in l["href"]} | {C["map_naver"], C["map_google"]})
-all_treatments = [x for v in TREATMENTS.values() for x in v]
+all_treatments = list(dict.fromkeys([x for k, v in TREATMENTS.items() if k != "이벤트 프로그램" for x in v] + ["써마지", "온다리프팅", "티타늄 리프팅", "웰빙주사"]))
+def _offer(name, price, regular=None, valid=None):
+    o = {"@type": "Offer", "name": name, "price": price, "priceCurrency": "KRW", "itemOffered": {"@type": "MedicalProcedure", "name": name}}
+    if regular:
+        o["priceSpecification"] = [{"@type": "UnitPriceSpecification", "price": regular, "priceCurrency": "KRW", "priceType": "https://schema.org/ListPrice"}, {"@type": "UnitPriceSpecification", "price": price, "priceCurrency": "KRW"}]
+    if valid:
+        o["validFrom"], o["validThrough"] = valid
+        o["priceSpecification"] = {"@type": "UnitPriceSpecification", "price": price, "priceCurrency": "KRW", "valueAddedTaxIncluded": False}
+    return o
+def _iname(g, i):
+    n = i["name"] if g["prog"] in i["name"] or g["cat"] == EVENT_CAT else f"{g['prog']} {i['name']}"
+    return n + (f" ({i['note']})" if i["note"] else "")
+offer_catalog = {"@type": "OfferCatalog", "name": f"{C['name']} 시술 가격", "itemListElement": [
+    {"@type": "OfferCatalog", "name": f"{g['cat']} · {g['prog']}", "itemListElement": [_offer(_iname(g, i), i["price"], i["regular"]) for i in g["items"]]} for g in PRICE_GROUPS] + [
+    {"@type": "OfferCatalog", "name": f"12월 {ev['title']}" if not ev["title"].startswith("12월") else ev["title"], "itemListElement": [_offer((ev["title"].split(" · ")[1] + " " if " · " in ev["title"] else "") + i["name"] + (f" ({i['note']})" if i["note"] else ""), i["price"], valid=DEC_PERIOD) for i in ev["items"]]} for ev in DEC_EVENTS]}
 graph = [
     {"@type": "Organization", "@id": ORG_ID, "name": C["brand"], "alternateName": C["brand_en"], "url": SITE + "/",
      "logo": {"@type": "ImageObject", "url": C["logo"]},
@@ -44,6 +59,7 @@ graph = [
      "openingHoursSpecification": [{"@type": "OpeningHoursSpecification", "dayOfWeek": [f"https://schema.org/{d}" for d in h["days"]], "opens": h["open"], "closes": h["close"]} for h in HOURS],
      "availableLanguage": ["ko", "zh-Hant", "zh-Hans", "ja", "en", "th", "vi"],
      "availableService": [{"@type": "MedicalProcedure", "name": n} for n in all_treatments],
+     "hasOfferCatalog": offer_catalog,
      "knowsAbout": CATEGORIES,
      "parentOrganization": {"@id": ORG_ID},
      "employee": [{"@type": "Person", "name": d["name"], "jobTitle": d["title"], "honorificPrefix": "Dr.", **({"image": d["photo"]} if d["photo"] else {}), "description": " / ".join(d["career"])} for d in DOCTORS],
@@ -60,7 +76,7 @@ graph = [
     {"@type": "FAQPage", "@id": PAGE + "#faq", "inLanguage": "ko-KR", "mainEntity": [
         {"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in FAQ]},
 ]
-jsonld = json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False, indent=1).replace("</", "<\\/")
+jsonld = json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
 # ---------- HTML ----------
 def contact_row(c):
@@ -76,6 +92,27 @@ def doctor(d):
             f'<ul class="bg-doctor__career">{career}</ul></div></li>')
 
 treat_html = "".join(f'<div class="treat"><h3 class="treat__cat">{e(k)}</h3><ul class="treat__list">' + "".join(f"<li>{e(x)}</li>" for x in v) + "</ul></div>" for k, v in TREATMENTS.items())
+def price_table(caption, items, regular=True):
+    head = '<tr><th scope="col">시술</th>' + ('<th scope="col">정상가</th><th scope="col">할인가</th>' if regular else '<th scope="col">이벤트가</th>') + '</tr>'
+    rows = []
+    for i in items:
+        note = f'<span class="price__note">{e(i["note"])}</span>' if i["note"] else ""
+        pct = f' <span class="price__pct">{i["pct"]}%</span>' if i["pct"] else ""
+        if regular:
+            reg = f'<s>{won(i["regular"])}</s>' if i["regular"] else "-"
+            rows.append(f'<tr><th scope="row">{e(i["name"])}{note}</th><td class="price__reg">{reg}</td><td class="price__now"><strong>{won(i["price"])}</strong>{pct}</td></tr>')
+        else:
+            rows.append(f'<tr><th scope="row">{e(i["name"])}{note}</th><td class="price__now"><strong>{won(i["price"])}</strong>{pct}</td></tr>')
+    return f'<table class="price"><caption>{e(caption)}</caption><thead>{head}</thead><tbody>{"".join(rows)}</tbody></table>'
+
+dec_html = "".join(f'<section class="price-block"><h3 class="price-block__title">{e(ev["title"])}</h3>{price_table(ev["title"] + " 이벤트가와 할인율", ev["items"], regular=False)}</section>' for ev in DEC_EVENTS)
+event_price_html = "".join(f'<details class="price-acc"><summary><h3 class="price-acc__title">{e(g["prog"] if "이벤트" in g["prog"] else g["prog"] + " 이벤트")}</h3><span class="price-acc__count">{len(g["items"])}개</span></summary>{price_table(g["prog"] + " 이벤트 정상가·할인가", g["items"])}</details>' for g in PRICE_GROUPS if g["cat"] == EVENT_CAT)
+price_html = "".join(
+    f'<details class="price-acc"><summary><h3 class="price-acc__title">{e(c)}</h3><span class="price-acc__count">{sum(len(g["items"]) for g in PRICE_GROUPS if g["cat"] == c)}개</span></summary>'
+    + "".join(f'<section class="price-block"><h4 class="price-block__title">{e(g["prog"])}</h4>{price_table(c + " · " + g["prog"] + " 정상가·할인가", g["items"])}</section>' for g in PRICE_GROUPS if g["cat"] == c)
+    + "</details>" for c in PRICE_CAT_ORDER)
+n_prices = sum(len(g["items"]) for g in PRICE_GROUPS)
+
 hours_html = "".join(f'<div class="bg-hours__item"><dt>{e(h["label"])}</dt><dd><time>{e(h["time"])}</time></dd></div>' for h in HOURS)
 faq_html = "".join(f'<div class="faq__item"><h3 class="faq__q">{e(q)}</h3><p class="faq__a">{e(a)}</p></div>' for q, a in FAQ)
 CUR = ' aria-current="page"'
@@ -83,32 +120,83 @@ branch_html = "".join(f'<li><a href="{SITE}{u}"{CUR if u == "/gangnam/" else ""}
 event_html = "".join(f'<li><a href="{SITE}{u}" hreflang="{l}" lang="{l}">{e(n)}</a></li>' for l, n, u in EVENT_LANGS)
 phone_svg = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.8 19.8 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>'
 
-title = f"{C['name']} | 강남역 보톡스·필러·리프팅·제모 — 진료시간·위치·예약"
-desc = f"{C['name']}: {C['address_ko']}({C['near']}). 평일 11:00~20:00, 토·일·공휴일 10:00~17:00. 의료진 11명, 네이버 예약·카카오톡·전화 {C['phone_display']}. 中文·日本語·English·ภาษาไทย·Tiếng Việt 상담."
+title = f"{C['name']} | 강남역 보톡스·필러·리프팅·제모 가격·이벤트·진료시간·예약"
+desc = f"{C['name']}: {C['address_ko']}({C['near']}). 평일 11:00~20:00, 토·일·공휴일 10:00~17:00. 보톡스·리프팅·피부 시술 가격표와 12월 이벤트, 의료진 11명. 예약 {C['phone_display']}."
 
+og_title = f"{C['name']} — 시술 가격·이벤트·진료시간·위치·예약"
+og_desc = f"{C['address_ko']}({C['near']}) · 평일 11:00~20:00 · 토·일·공휴일 10:00~17:00 · 예약 {C['phone_display']}"
+KEYWORDS = ", ".join(["바로그의원", "바로그의원 강남점", "강남역 의원", "강남역 피부 시술", "Barog Clinic Gangnam"] + CATEGORIES + [x for v in TREATMENTS.values() for x in v][:20])
 html = f"""<!doctype html>
 <html lang="ko">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
 <title>{e(title)}</title>
+<!-- 기본 SEO -->
 <meta name="description" content="{e(desc)}">
+<meta name="keywords" content="{e(KEYWORDS)}">
+<meta name="author" content="{C['brand']}">
+<meta name="publisher" content="{C['brand']}">
+<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large, max-video-preview:-1">
+<meta name="googlebot" content="index, follow, max-snippet:-1, max-image-preview:large">
+<meta name="Yeti" content="index, follow">
+<meta name="content-language" content="ko">
+<meta name="date" content="{UPDATED}">
+<meta name="last-modified" content="{UPDATED}">
 <link rel="canonical" href="{PAGE}">
-<meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large">
+<link rel="alternate" hreflang="ko-KR" href="{PAGE}">
+<link rel="alternate" hreflang="x-default" href="{PAGE}">
+<!-- 사이트 검증: 값을 받은 뒤 주석을 풀고 채우세요 -->
+<!-- <meta name="google-site-verification" content=""> -->
+<!-- <meta name="naver-site-verification" content=""> -->
+<!-- Open Graph (카카오톡·페이스북·네이버 공유) -->
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="{C['brand']}">
 <meta property="og:locale" content="ko_KR">
-<meta property="og:title" content="{e(C['name'])} — 진료시간·위치·의료진·예약">
-<meta property="og:description" content="{e(desc)}">
+<meta property="og:locale:alternate" content="en_US">
+<meta property="og:title" content="{e(og_title)}">
+<meta property="og:description" content="{e(og_desc)}">
 <meta property="og:url" content="{PAGE}">
 <meta property="og:image" content="{C['og_image']}">
+<meta property="og:image:secure_url" content="{C['og_image']}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1400">
+<meta property="og:image:height" content="787">
+<meta property="og:image:alt" content="{C['brand']} 브랜드 이미지">
+<meta property="og:updated_time" content="{UPDATED}T00:00:00+09:00">
+<meta property="business:contact_data:street_address" content="{e(C['street'])}">
+<meta property="business:contact_data:locality" content="{C['region']} {C['locality']}">
+<meta property="business:contact_data:country_name" content="대한민국">
+<meta property="business:contact_data:phone_number" content="{C['phone_e164']}">
+<meta property="business:contact_data:website" content="{PAGE}">
+<meta property="place:location:latitude" content="{C['lat']}">
+<meta property="place:location:longitude" content="{C['lng']}">
+<!-- Twitter / X -->
 <meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@barog_jp">
+<meta name="twitter:title" content="{e(og_title)}">
+<meta name="twitter:description" content="{e(og_desc)}">
+<meta name="twitter:image" content="{C['og_image']}">
+<meta name="twitter:image:alt" content="{C['brand']} 브랜드 이미지">
+<!-- 지역 정보 -->
 <meta name="geo.region" content="KR-11">
 <meta name="geo.placename" content="서울특별시 강남구">
 <meta name="geo.position" content="{C['lat']};{C['lng']}">
 <meta name="ICBM" content="{C['lat']}, {C['lng']}">
-<link rel="alternate" type="text/plain" href="{SITE}/llms.txt" title="LLM 요약">
-<link rel="icon" href="/favicon.ico?v=1">
+<!-- 모바일·앱 -->
+<meta name="theme-color" content="#FFCC00">
+<meta name="color-scheme" content="light">
+<meta name="format-detection" content="telephone=yes, address=yes">
+<meta name="application-name" content="{C['brand']}">
+<meta name="apple-mobile-web-app-title" content="{C['brand']}">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="icon" href="/favicon.ico?v=1" sizes="32x32">
+<link rel="icon" type="image/png" href="/favicon-32.png?v=1" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=1">
+<link rel="manifest" href="/site.webmanifest?v=1">
+<!-- AI용 요약 -->
+<link rel="alternate" type="text/plain" href="{SITE}/llms.txt" title="{C['name']} AI 요약 (llms.txt)">
 <link rel="preload" href="assets/fonts/Pretendard-Regular.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="assets/fonts/Pretendard-Bold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="assets/css/tokens.css">
@@ -123,7 +211,7 @@ html = f"""<!doctype html>
 <header class="site-header">
   <a class="site-header__logo" href="{SITE}/"><img src="{C['logo']}" alt="{C['brand']} (Barog)" width="120" height="43"></a>
   <nav aria-label="강남점 메뉴"><ul class="site-nav">
-    <li><a href="#treatments">시술</a></li><li><a href="#doctors">의료진</a></li><li><a href="#location">오시는 길</a></li><li><a href="#contact">예약·상담</a></li><li><a href="#faq">FAQ</a></li>
+    <li><a href="#treatments">시술</a></li><li><a href="#events">12월 이벤트</a></li><li><a href="#prices">가격표</a></li><li><a href="#doctors">의료진</a></li><li><a href="#location">오시는 길</a></li><li><a href="#contact">예약·상담</a></li><li><a href="#faq">FAQ</a></li>
   </ul></nav>
 </header>
 
@@ -133,7 +221,7 @@ html = f"""<!doctype html>
   <section class="hero" aria-labelledby="h1">
     <p class="bg-heading__eyebrow">BAROG CLINIC · GANGNAM</p>
     <h1 id="h1" class="hero__title">{C['name']}</h1>
-    <p id="summary" class="hero__summary"><strong>{C['name']}</strong>은 <strong>{e(C['address_ko'])}</strong>({e(C['near'])})에 있는 의원입니다. 보톡스·필러·리프팅·피부·제모·비만·안티에이징 시술을 안내하며, <strong>평일 11:00~20:00, 토·일·공휴일 10:00~17:00</strong>에 진료합니다. 예약은 네이버 예약, 카카오톡 채널, 전화 <a href="tel:{C['phone_e164']}">{C['phone_display']}</a>로 할 수 있습니다.</p>
+    <p id="summary" class="hero__summary"><strong>{C['name']}</strong>은 <strong>{e(C['address_ko'])}</strong>({e(C['near'])})에 있는 의원입니다. 보톡스·필러·리프팅·피부·제모·비만·안티에이징 시술을 안내하며, <strong>평일 11:00~20:00, 토·일·공휴일 10:00~17:00</strong>에 진료합니다. 예약은 네이버 예약, 카카오톡 채널, 전화 <a href="tel:{C['phone_e164']}">{C['phone_display']}</a>로 할 수 있습니다. 시술별 정상가·할인가와 12월 이벤트 가격은 아래 가격표에 텍스트로 정리했습니다.</p>
 
     <dl class="facts" aria-label="핵심 정보">
       <div><dt>주소</dt><dd><address>{e(C['address_ko'])}</address></dd></div>
@@ -158,6 +246,24 @@ html = f"""<!doctype html>
     <p class="lead">{C['name']}은 <strong>{', '.join(CATEGORIES)}</strong> 시술을 안내합니다. 아래는 시술 안내 페이지에 등록된 프로그램입니다.</p>
     <div class="treat-grid">{treat_html}</div>
     <a class="bg-btn bg-btn--primary bg-btn--block" href="{SITE}/gangnam/treatment/">강남점 시술 자세히 보기</a>
+  </section>
+
+  <section id="events" class="section section--gray" aria-labelledby="h-events">
+    <div class="bg-heading"><p class="bg-heading__eyebrow">December Event</p><h2 id="h-events" class="bg-heading__title">강남점 12월 이벤트 (2026.12.01 ~ 12.31)</h2></div>
+    <p class="lead"><time datetime="2026-12-01">2026년 12월 1일</time>부터 <time datetime="2026-12-31">12월 31일</time>까지 내원한 고객 대상 이벤트입니다. 표시 가격은 <strong>부가세 별도</strong>이며, '첫시술 이벤트'는 해당 시술을 처음 받는 고객 대상입니다.</p>
+    {dec_html}
+  </section>
+
+  <section id="event-prices" class="section" aria-labelledby="h-evprice">
+    <div class="bg-heading"><p class="bg-heading__eyebrow">Event Programs</p><h2 id="h-evprice" class="bg-heading__title">강남점 시술 이벤트 가격</h2></div>
+    <p class="lead">강남점 시술 안내 페이지의 이벤트 프로그램입니다. 항목을 누르면 정상가와 할인가가 펼쳐집니다.</p>
+    {event_price_html}
+  </section>
+
+  <section id="prices" class="section" aria-labelledby="h-prices">
+    <div class="bg-heading"><p class="bg-heading__eyebrow">Price List</p><h2 id="h-prices" class="bg-heading__title">강남점 시술 가격표</h2></div>
+    <p class="lead">보톡스·필러·리프팅·피부·안티에이징 시술 {n_prices}개 항목의 정상가와 할인가입니다(시술 안내 페이지 게시 기준, <time datetime="{UPDATED}">{UPDATED.replace('-', '. ')}.</time> 확인). 가격과 이벤트는 바뀔 수 있으니 예약 전에 확인하세요.</p>
+    {price_html}
   </section>
 
   <section id="doctors" class="section section--gray" aria-labelledby="h-doc">
@@ -281,6 +387,29 @@ img{max-width:100%;height:auto}
 .footer-links a{text-decoration:none}
 .bg-bottomnav{position:fixed;left:0;right:0;bottom:0;z-index:999;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px))}
 .bg-topbanner{text-align:center}
+.price-block{margin:0 0 18px}
+.price-block__title{margin:0 0 8px;font-size:16px;font-weight:700}
+.price{width:100%;border-collapse:collapse;font-size:13px;background:#fff;border-radius:var(--radius-8);overflow:hidden}
+.price caption{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.price th,.price td{padding:9px 6px;border-bottom:1px solid var(--mono-4-dd);text-align:left;vertical-align:top}
+.price thead th{background:var(--mono-5-f6);font-size:12px;color:var(--mono-1-66);font-weight:600}
+.price tbody th{font-weight:600}
+.price td{white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.price th:first-child{padding-left:10px;word-break:keep-all;overflow-wrap:anywhere}
+.price td:last-child{padding-right:10px}
+.price thead th:not(:first-child){text-align:right}
+.price__note{display:block;font-weight:400;font-size:12px;color:var(--mono-1-66);margin-top:2px}
+.price__reg s{color:var(--mono-1-66)}
+.price__pct{display:block;font-size:12px;font-weight:700;color:var(--font-color-base)}
+.price-acc{border:1px solid var(--mono-4-dd);border-radius:var(--radius-12);margin:0 0 10px;background:#fff;overflow:hidden}
+.price-acc>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 16px;cursor:pointer;list-style:none}
+.price-acc>summary::-webkit-details-marker{display:none}
+.price-acc>summary::after{content:"+";font-size:20px;font-weight:700;line-height:1}
+.price-acc[open]>summary::after{content:"−"}
+.price-acc__title{margin:0;font-size:16px;font-weight:700;flex:1}
+.price-acc__count{font-size:12px;color:var(--mono-1-66)}
+.price-acc>.price,.price-acc>.price-block{margin:0 10px 14px}
+.price-acc>.price{width:calc(100% - 20px)}
 @media (min-width:768px){.section{padding-top:var(--section-y)}.hero__title{font-size:36px}}
 @media (max-width:360px){.treat-grid{grid-template-columns:1fr}.branches{grid-template-columns:repeat(3,1fr)}}
 """
@@ -301,6 +430,10 @@ llms = [f"# {C['brand']} {C['name'].split()[-1]} ({C['name_en']})", "",
         "## 시술", "",
         *[f"- {k}: {', '.join(v)}" for k, v in TREATMENTS.items()],
         f"- 자세히: {SITE}/gangnam/treatment/", "",
+        "## 12월 이벤트 (2026-12-01 ~ 2026-12-31, 기간 내 내원 고객, 부가세 별도)", "",
+        *[ln for ev in DEC_EVENTS for ln in ([f"### {ev['title']}"] + [f"- {i['name']}" + (f" ({i['note']})" if i['note'] else "") + f": {won(i['price'])}" + (f" ({i['pct']}% 할인)" if i['pct'] else "") for i in ev['items']] + [""])],
+        "## 시술 가격표 (정상가 → 할인가)", "",
+        *[ln for g in PRICE_GROUPS for ln in ([f"### {g['cat']} · {g['prog']}"] + [f"- {i['name']}" + (f" ({i['note']})" if i['note'] else "") + ": " + (f"{won(i['regular'])} → " if i['regular'] else "") + won(i['price']) + (f" ({i['pct']}% 할인)" if i['pct'] else "") for i in g['items']] + [""])],
         f"## 의료진 ({len(DOCTORS)}명)", "",
         *[f"- {d['name']} ({d['title']}): {' / '.join(d['career'])}" for d in DOCTORS], "",
         "## 예약·상담 채널", "",
