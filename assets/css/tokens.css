@@ -1,0 +1,48 @@
+/* 바로그의원 — generated from the design system tokens.json */
+:root {
+  --point-color-primary: #ffcc00;
+  --point-color-secondary: #959595;
+  --point-font-color-primary: #ffffff;
+  --font-color-base: #000000;
+  --font-color-heading: #000000;
+  --font-color-warn: #ff0000;
+  --font-color-success: #0985df;
+  --mono-ff: #ffffff;
+  --mono-00: #000000;
+  --mono-1-66: #666666;
+  --mono-2-95: #959595;
+  --mono-3-c9: #c9c9c9;
+  --mono-4-dd: #dddddd;
+  --mono-5-f6: #f6f6f6;
+  --side-dock-nav-active: #f5c520;
+  --side-dock-border: #eeeeee;
+  --side-dock-text-subtle: #999999;
+  --gutter: 16px;
+  --gap-tab: 10px;
+  --gap-sns: 16px;
+  --section-y: 60px;
+  --section-y-sm: 48px;
+  --radius-4: 4px;
+  --radius-6: 6px;
+  --radius-8: 8px;
+  --radius-12: 12px;
+  --radius-16: 16px;
+  --radius-18: 18px;
+  --radius-20: 20px;
+  --radius-30: 30px;
+  --shadow-contact: 0 4px 4px 0 rgba(0, 0, 0, 0.05);
+  --shadow-bottom-nav: 0 2px 4px 0 rgba(0, 0, 0, 0.25);
+  --shadow-hover: 0 6px 14px 0 rgba(0, 0, 0, 0.14);
+  --width-min: 320px;
+  --width-max: 600px;
+  --control-tab: 58px;
+  --control-chip: 36px;
+  --avatar: 80px;
+  --top-banner: 33px;
+  --font-sans: "Pretendard", "맑은 고딕", "malgun gothic", "돋움", "dotum", sans-serif;
+}
+@font-face { font-family: 'Pretendard'; font-weight: 400; font-style: normal; font-display: swap; src: url('../fonts/Pretendard-Regular.woff2') format('woff2'); }
+@font-face { font-family: 'Pretendard'; font-weight: 500; font-style: normal; font-display: swap; src: url('../fonts/Pretendard-Medium.woff2') format('woff2'); }
+@font-face { font-family: 'Pretendard'; font-weight: 600; font-style: normal; font-display: swap; src: url('../fonts/Pretendard-SemiBold.woff2') format('woff2'); }
+@font-face { font-family: 'Pretendard'; font-weight: 700; font-style: normal; font-display: swap; src: url('../fonts/Pretendard-Bold.woff2') format('woff2'); }
+@font-face { font-family: 'Pretendard'; font-weight: 800; font-style: normal; font-display: swap; src: url('../fonts/Pretendard-ExtraBold.woff2') format('woff2'); }
